@@ -1,0 +1,204 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+% The preceding line is only needed to identify funding in the first footnote. If that is unneeded, please comment it out.
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{url}
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+\begin{document}
+
+\title{Genre Recognition and Text-Based Search\\ for Music with Pretrained\\ Audio--Language Embeddings}
+
+
+\author{\IEEEauthorblockN{Mina Dao}
+\IEEEauthorblockA{\textit{DATASCI 507, University of Michigan}\\
+Ann Arbor, MI, USA \\
+{minadao}@umich.edu}}
+
+
+\maketitle
+
+\begin{abstract}
+
+Music is usually organized by genre labels and metadata rather than by how it sounds. This project explores how much genre information a pretrained audio--language model captures, and whether it can recognize or retrieve music from text alone. On the 8,000-clip, 8-genre FMA-small dataset, I compare 518 handcrafted librosa features against frozen LAION-CLAP audio embeddings under the same logistic-regression classifier, and evaluate CLAP zero-shot classification and text-to-music retrieval. On FMA's official test split (800 clips), CLAP embeddings reach 58.9\% accuracy (macro-F1 0.584), versus 45.1\% for the same classifier on handcrafted features and 47.5\% for random forest. Zero-shot CLAP, using no labels, reaches 36.9\% (chance 12.5\%), but its accuracy varies from 24.4\% to 39.7\% depending on prompt wording. Genre-prompt retrieval achieves a mean precision@10 of 0.312, with sound-describing labels such as ``Instrumental'' (0.90) retrieved far better than broad labels such as ``Pop'' or ``International'' (0.00).
+
+\end{abstract}
+
+\begin{IEEEkeywords}
+music information retrieval, genre classification, CLAP, zero-shot learning, text-to-audio retrieval
+\end{IEEEkeywords}
+
+\section{Introduction}
+Listeners often search for music by genre, mood or a description (``mellow piano for studying''), while catalogs are organized by metadata. Research into automatic audio genre classification began with Tzanetakis and Cook~\cite{tzanetakis2002}, who designed timbral, rhythmic and pitch features and reached 61\% accuracy on ten genres. Such handcrafted features remain a standard baseline and are distributed with the Free Music Archive (FMA) dataset~\cite{fma2017}, an open benchmark released with official splits and baselines.
+
+Recent work replaces handcrafted features with representations learned by large pretrained models. For instance, the Audio Spectrogram Transformer (AST)~\cite{ast2021} achieves state-of-the-art audio classification by applying pure self-attention to spectrogram patches, while MERT~\cite{mert2024} pretrains a music-specific self-supervised model that performs well across 14 music understanding tasks. A parallel research direction moves away from fixed class labels in favor of natural language. Following CLIP's~\cite{clip2021} demonstration that contrastive image--text pretraining enables zero-shot classification via text prompts, CLAP~\cite{elizalde2023clap} brought this idea to audio and reported state-of-the-art zero-shot performance, and LAION-CLAP~\cite{laionclap2023} scaled it up using LAION-Audio-630K to achieve strong text-to-audio retrieval. For music specifically, MusCALL~\cite{muscall2022, manco2021weak} aligns audio and language embeddings to support natural language music search and zero-shot genre classification.
+
+Because these models are trained mostly on general audio--text data, it remains unclear how well their embeddings and text interface capture music genres. The goal of this project is to evaluate this capability on FMA-small with two questions: (1) given the same simple classifier, how much more genre information do frozen CLAP embeddings carry compared to handcrafted features? (2) without any training, how accurately can CLAP classify genres and retrieve music from text, and what factor determines whether a text query succeeds or fails?
+
+
+\section{Method}
+
+\subsection{Problem Formulation and Data}
+
+The input is a 30-second audio clip $x$ and the output is one of $G=8$ top-level genres $y \in \{$Electronic, Experimental, Folk, Hip-Hop, Instrumental, International, Pop, Rock$\}$. I use FMA-small~\cite{fma2017}: 8,000 Creative-Commons clips balanced at 1,000 per genre, with FMA's official split of 6,400 training, 800 validation and 800 test clips. Three MP3s could not be decoded and were skipped, leaving 7,997 clips (6,397/800/800). Each clip also comes with 518 precomputed librosa features (summary statistics of MFCCs, chroma, spectral contrast and similar descriptors).
+
+\subsection{Audio and Text Embeddings}
+
+Audio and text representations are extracted using the pretrained \texttt{laion/clap-htsat-unfused} model~\cite{laionclap2023, clapcard} from Hugging Face Hub, which employs an audio encoder $f_a$ and a text encoder $f_t$ mapping into a joint 512-dimensional space. Each audio clip is resampled to 48\,kHz and divided into three evenly spaced 10-s windows $w_1, w_2, w_3$. The overall clip embedding is obtained by aggregating the normalized window embeddings:
+\begin{equation}
+\mathbf{a}(x) = \mathrm{norm}\Big(\textstyle\sum_{k=1}^{3} \mathrm{norm}\big(f_a(w_k)\big)\Big),
+\end{equation}
+where $\mathrm{norm}(\cdot)$ normalizes a vector to unit $\ell_2$ norm (rendering the sum equivalent to a mean). The CLAP encoders are kept frozen throughout, with embeddings extracted once on a GPU and cached.
+
+
+\subsection{Supervised Classifiers}
+Three classifiers are fitted on the training split, with hyperparameters chosen on the validation split and final performance evaluated once on the test set: 
+(A) logistic regression on the standardized librosa features, with regularization $C \in \{0.01, 0.1, 1, 10\}$;
+(B) a random forest with 300 trees on the librosa features; and
+(C) logistic regression on standardized CLAP embeddings $\mathbf{a}(x)$, with the same $C$ search as (A). Comparing (A) and (C) isolates the effect of the representation, since the classifier is identical.
+
+\subsection{Zero-Shot Classification}
+Method (D) uses no labeled training data. Each genre name $g$ is populated into $T=6$ prompt templates $p_1,\dots,p_T$ combining formal and casual phrasing, such as ``a \{\} song'' and ``some \{\} tunes'' (all six are listed in Table~\ref{tab:prompts}). A single text prototype for the genre is formed by averaging these template embeddings (prompt ensembling), and clips are classified according to the genre with maximum cosine similarity:
+\begin{equation}
+\mathbf{t}_g = \mathrm{norm}\Big(\textstyle\sum_{j=1}^{T} \mathrm{norm}\big(f_t(p_j(g))\big)\Big),
+\end{equation}
+\begin{equation}
+\hat{y}(x) = \arg\max_{g}\ \mathbf{a}(x)^{\top}\mathbf{t}_g .
+\end{equation}
+Individual templates are also scored separately to measure sensitivity to prompt wording; however, the ensemble is reported for the main results so that no single template is cherry-picked after seeing its score.
+
+\subsection{Text-to-Music Retrieval}
+Text queries are mapped into the embedding using $f_t$, and clips are ranked by cosine similarity. For the eight genre prompts, evaluation uses ground-truth FMA labels reporting precision@10 (the fraction of the top 10 clips belonging to the queried genre). For the 20 free-form queries (e.g., ``rapping over a heavy trap beat'', ``soft acoustic guitar with gentle vocals''), I judged the top 5 results of 10 of them by listening to the first 10--15\,s of each clip (50 clips in total). A retrieved clip is marked relevant only if it \emph{sounds} like the query upon listening, rather than merely sharing a broad genre label, since tracks within the same genre can vary widely in acoustic character. Because 30-s clips often begin before any vocals enter, I ignored vocal details (e.g., ``female vocals'') and judged style, instrumentation and mood; for the rap query, rapping was still required, as it defines the style. I report precision@5.
+
+\subsection{Metrics and Implementation}
+Classification performance is reported in terms of accuracy and macro-F1 (the unweighted mean of per-genre F1, which penalizes poor performance on any individual genre). Given the test set size of 800 clips, the standard error of an accuracy around 0.5 is roughly 0.018, so differences of only a few percentage points lie within statistical noise. The implementation is written in Python using pandas, scikit-learn, librosa, PyTorch and Hugging Face \texttt{transformers}, with feature extraction on a free Google Colab T4 GPU. Code repository: \url{https://github.com/minadao/datasci507-final-project}.
+
+\section{Results}
+
+\subsection{Genre Recognition}
+
+Table~\ref{tab:main} and Fig.~\ref{fig:main} summarize the four approaches. CLAP embeddings with logistic regression perform the best, 13.8 points above the same classifier on handcrafted features and 11.4 points above the random forest. Baseline (A) reproduces the 45.1\% accuracy reported in the project proposal on the same data split. In the zero-shot setting, CLAP achieves 36.9\% accuracy---three times higher than random guessing but 8 points below the trained baselines---while its sharply reduced macro-F1 (0.279) shows that several genres are rarely predicted.
+
+\begin{table}[t]
+\caption{Test results on FMA-small (800 clips; chance 0.125)}
+\label{tab:main}
+\centering
+\begin{tabular}{|l|c|c|}
+\hline
+\textbf{Approach} & \textbf{Accuracy} & \textbf{Macro-F1} \\
+\hline
+(A) Librosa + LogReg & 0.451 & 0.449 \\
+(B) Librosa + random forest & 0.475 & 0.473 \\
+(C) CLAP emb. + LogReg & \textbf{0.589} & \textbf{0.584} \\
+(D) CLAP zero-shot (ensemble) & 0.369 & 0.279 \\
+\hline
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.95\textwidth]{figures/fig_model_comparison.png}
+\caption{(a) Test accuracy and macro-F1 of the four approaches. (b) Row-normalized test confusion matrix of the best approach, CLAP embeddings + logistic regression. Hip-Hop (0.86), Electronic (0.77), International (0.75) and Rock (0.73) are recognized best; Folk (0.31) is often labeled Pop (0.36) or Experimental (0.25), and Instrumental (0.35) is often labeled Folk (0.31).}
+\label{fig:main}
+\end{figure*}
+
+The trained models benefit from more labeled data while zero-shot does not. In a preliminary run on a balanced 1,600-clip subset (1,284 training clips), (A) and (C) attained 0.391 and 0.540, respectively, compared to 0.451 and 0.589 when trained on the full 6,397 clips. Because the zero-shot approach requires no labeled training examples, its accuracy remained stable (0.379 on the 161 test clips of that subset).
+
+\subsection{Sensitivity to Prompt Wording}
+Table~\ref{tab:prompts} demonstrates that prompt wording alone induces a spread of over 15 points in zero-shot accuracy across all 7,997 clips, from 0.244 for ``listening to some \{\}'' to 0.397 for ``the genre is \{\}''. Prompt ensembling achieves 0.370, closely approaching the highest-scoring prompt while avoiding post-hoc selection. On the test set, the best single template (0.385) slightly exceeds the ensemble (0.369), though this margin falls within sampling noise.
+
+\begin{table}[t]
+\caption{Zero-shot accuracy by prompt template}
+\label{tab:prompts}
+\centering
+\begin{tabular}{|l|c|c|}
+\hline
+\textbf{Template} & \textbf{All clips} & \textbf{Test split} \\
+\hline
+``the genre is \{\}'' & 0.397 & 0.385 \\
+``a \{\} song'' & 0.351 & 0.335 \\
+``just some \{\} music'' & 0.342 & 0.351 \\
+``some \{\} tunes'' & 0.324 & 0.316 \\
+``\{\} music'' & 0.266 & 0.260 \\
+``listening to some \{\}'' & 0.244 & 0.226 \\
+\hline
+Ensemble (all six) & 0.370 & 0.369 \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{Zero-Shot Errors and Embedding Structure}
+Fig.~\ref{fig:zs} (top) illustrates that zero-shot predictions collapse toward a few dominant classes. High accuracy is achieved on Hip-Hop (0.90) and Rock (0.87), whereas Pop (0.01) and Experimental (0.03) are almost entirely overlooked: Pop clips are predominantly assigned to Hip-Hop (0.41) and Rock (0.39), Electronic clips mostly to Hip-Hop (0.56), Folk clips nearly equally to Folk (0.39) and Rock (0.42), and International clips largely to Folk (0.41) and Hip-Hop (0.29), with just 0.10 recall. In the t-SNE visualization of the audio embeddings (Fig.~\ref{fig:zs}, bottom), tight clusters emerge for Hip-Hop, Folk, International and Instrumental, while Experimental embeddings are scattered throughout the space and Pop embeddings bridge the Rock and Electronic regions.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\columnwidth]{figures/fig_confusion_matrix.png}\\[2pt]
+\includegraphics[width=0.85\columnwidth]{figures/fig_tsne.png}
+\caption{Top: row-normalized confusion matrix of CLAP zero-shot (prompt ensemble) on all 7,997 clips. Bottom: t-SNE projection of the CLAP audio embeddings of the 800 test clips, colored by genre.}
+\label{fig:zs}
+\end{figure}
+
+\subsection{Text-to-Music Retrieval}
+The average precision@10 across the eight genre queries is 0.312, versus 0.125 for random chance, but this masks substantial disparities across classes: ``Instrumental'' achieves 9/10 hits, ``Electronic'' 6/10, and ``Hip-Hop'' 5/10, while ``Rock'' and ``Folk'' drop to 3/10 and 2/10, respectively, and ``Experimental'', ``International'' and ``Pop'' return no correct clips. 
+
+Across the free-form queries (Table~\ref{tab:free_queries}), 33 of the 50 evaluated results were relevant (precision@5 = 0.66). Queries specifying concrete acoustic qualities worked best: piano, orchestral, fast rock, and fast electronic queries returned 5 relevant clips out of 5, and ``traditional Asian instruments'' returned 4. Queries defined by a genre or vocal style largely underperformed: ``upbeat dance pop'', ``rapping over a heavy trap beat'' and ``noisy experimental sounds'' each returned only one relevant clip. Furthermore, metadata genre labels frequently diverged from perceived audio content: the top result for ``fast energetic electronic dance beat'' carries a Rock label and a top result for ``fast rock with electric guitars'' carries a Folk label, yet both matched the prompt acoustically, while three of the five rap results are labeled Hip-Hop but only one contained rapping over a trap beat.
+
+\begin{table}[t]
+\caption{Free-form queries: relevant results in the top 5, judged by listening}
+\label{tab:free_queries}
+\centering
+\begin{tabular}{|l|c|}
+\hline
+\textbf{Query} & \textbf{Relevant/5} \\
+\hline
+``calm emotional piano instrumental'' & 5 \\
+``dramatic orchestral music'' & 5 \\
+``fast energetic electronic dance beat'' & 5 \\
+``fast rock with electric guitars'' & 5 \\
+``traditional Asian instruments'' & 4 \\
+``heavy bass drops for partying'' & 3 \\
+``soft acoustic guitar with gentle vocals'' & 3 \\
+``upbeat dance pop with female vocals'' & 1 \\
+``rapping over a heavy trap beat'' & 1 \\
+``noisy experimental sounds'' & 1 \\
+\hline
+All 10 queries (precision@5) & 0.66 \\
+\hline
+\end{tabular}
+\end{table}
+
+\section{Discussion}
+Frozen pretrained audio--language embeddings carry substantially richer genre information than handcrafted features: with an identical linear classifier, accuracy rises from 0.451 to 0.589. Conversely, text proves to be a considerably weaker interface: zero-shot CLAP trails the supervised classifier on identical embeddings by 22 points and, being label-free, cannot scale with larger training sets.
+
+These genre-level results suggest that CLAP's text interface grounds concrete, sound-descriptive terms far better than broad cultural categories. While ``Instrumental'' specifies a clear acoustic property (lack of vocals) and retrieves nearly all instrumental clips, ``Pop'', ``Experimental'' and ``International'' span highly heterogeneous sounds and retrieve no relevant clips. Sensitivity to surface wording---evidenced by the 15-point swing across prompt templates---further confirms that predictions depend heavily on phrasing rather than abstract genre semantics alone. The ``International'' category highlights this dissociation: zero-shot recall is just 10\%, yet the supervised classifier on the same embeddings reaches 75\% and t-SNE reveals a cohesive cluster, while the text token ``international'' fails because it carries no sonic cues. Pop shows a similar gap (0.01 zero-shot vs.\ 0.48 supervised); its spread between the Rock and Electronic regions reflects its role as a stylistic umbrella rather than a distinct acoustic signature, which also explains why Folk is often misclassified as Pop even under supervised training.
+
+\section{Conclusion}
+This project compared handcrafted and pretrained representations for music genre recognition on FMA-small and investigated the zero-shot and retrieval abilities of CLAP. With respect to the first question, frozen CLAP embeddings outperformed handcrafted features by 13.8 points of test accuracy under the same classifier (0.589 vs.\ 0.451). With respect to the second, zero-shot CLAP reached 0.369 accuracy and a mean precision@10 of 0.312 on genre prompts, implying that although label-free recognition works well above random chance, it depends heavily on wording and breaks down on broad, culturally defined genres.
+
+\textit{Limitations.} A number of constraints should be noted. Because FMA genre labels exhibit noise and overlap, maximum attainable accuracy is inherently capped. Moreover, CLAP was trained on general audio--text data, rather than music-focused corpora, and clips are summarized by three fixed 10-s windows. Results are also limited to a single train/test split; the free-form relevance assessments are subjective over a modest query set, and vocal attributes were not evaluated. Natural extensions are a music-specific encoder such as MERT~\cite{mert2024}, fine-tuning the model end-to-end instead of keeping embeddings frozen, and incorporating richer acoustic descriptions into the text prompts.
+
+\section*{Use of Generative AI}
+An LLM assistant (Claude) helped scope the project, draft and debug code, and edit this report. All experiments were run by the author, and every number and reference was checked against its source.
+
+
+\begin{thebibliography}{00}
+\bibitem{tzanetakis2002} G. Tzanetakis and P. Cook, ``Musical genre classification of audio signals,'' \textit{IEEE Trans. Speech Audio Process.}, vol.~10, no.~5, pp.~293--302, Jul. 2002.
+\bibitem{fma2017} M. Defferrard, K. Benzi, P. Vandergheynst, and X. Bresson, ``FMA: A dataset for music analysis,'' in \textit{Proc. 18th Int. Soc. Music Inf. Retrieval Conf. (ISMIR)}, 2017. arXiv:1612.01840.
+\bibitem{ast2021} Y. Gong, Y.-A. Chung, and J. Glass, ``AST: Audio spectrogram transformer,'' in \textit{Proc. Interspeech}, 2021. arXiv:2104.01778.
+\bibitem{mert2024} Y. Li \textit{et al.}, ``MERT: Acoustic music understanding model with large-scale self-supervised training,'' in \textit{Proc. Int. Conf. Learn. Represent. (ICLR)}, 2024. arXiv:2306.00107.
+\bibitem{clip2021} A. Radford \textit{et al.}, ``Learning transferable visual models from natural language supervision,'' in \textit{Proc. 38th Int. Conf. Mach. Learn. (ICML)}, PMLR vol.~139, 2021, pp.~8748--8763.
+\bibitem{elizalde2023clap} B. Elizalde, S. Deshmukh, M. Al Ismail, and H. Wang, ``CLAP: Learning audio concepts from natural language supervision,'' in \textit{Proc. IEEE Int. Conf. Acoust., Speech Signal Process. (ICASSP)}, 2023, pp.~1--5.
+\bibitem{laionclap2023} Y. Wu, K. Chen, T. Zhang, Y. Hui, T. Berg-Kirkpatrick, and S. Dubnov, ``Large-scale contrastive language-audio pretraining with feature fusion and keyword-to-caption augmentation,'' in \textit{Proc. IEEE Int. Conf. Acoust., Speech Signal Process. (ICASSP)}, 2023. arXiv:2211.06687.
+\bibitem{muscall2022} I. Manco, E. Benetos, E. Quinton, and G. Fazekas, ``Contrastive audio-language learning for music,'' in \textit{Proc. 23rd Int. Soc. Music Inf. Retrieval Conf. (ISMIR)}, 2022, pp.~640--649.
+\bibitem{manco2021weak} I. Manco, E. Benetos, E. Quinton, and G. Fazekas, ``Learning music audio representations via weak language supervision,'' arXiv:2112.04214, 2021.
+\bibitem{clapcard} LAION, ``laion/clap-htsat-unfused,'' Hugging Face model card. [Online]. Available: \url{https://huggingface.co/laion/clap-htsat-unfused}
+\end{thebibliography}
+
+
+
+\end{document}

@@ -1,0 +1,5 @@
+model,accuracy,macro_f1
+Librosa feats + LogReg,0.45125,0.4494597176566524
+Librosa feats + RF,0.475,0.47289473991494
+CLAP emb. + LogReg,0.58875,0.5836350599722536
+CLAP zero-shot,0.36875,0.2785656894524189
